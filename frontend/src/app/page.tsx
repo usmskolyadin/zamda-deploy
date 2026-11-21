@@ -3,10 +3,15 @@ import Tabs from "./Tabs";
 import Link from "next/link";
 import { getCategories } from "@/src/entities/category/api/get-categories";
 import AdsBlock from "../widgets/ad/AdBannerClient";
+import { getHomepageAds } from "@/src/entities/advertisment/api/get-ads";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
+  const initialAdsRequest = getHomepageAds().catch((error) => {
+    console.warn("Failed to fetch homepage ads", error);
+    return null;
+  });
   let categories: Awaited<ReturnType<typeof getCategories>> = [];
 
   try {
@@ -16,6 +21,7 @@ export default async function Home() {
     console.warn("Failed to fetch categories", e);
     categories = [];
   }
+  const initialAds = await initialAdsRequest;
 
   const bgColors = [
     "bg-[rgba(54,183,50,0.1)]",   // green
@@ -91,7 +97,7 @@ export default async function Home() {
           <AdsBlock page={"home"} desktopHeight={300} />
           <div className="w-full flex flex-col items-center justify-center">
             <h1 className="lg:text-4xl text-3xl mt-12 font-bold text-black text-center">Recommended for you</h1>
-            <Tabs />
+            <Tabs initialAds={initialAds} />
           </div>
           <div className="w-full mt-12 mb-14 lg:block hidden">
             <AdsBlock page={"home_footer"} height={136} desktopHeight={136} />

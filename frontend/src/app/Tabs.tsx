@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ProductCard from "./ProductCard";
-import { apiFetch } from "@/src/shared/api/base";
+import { getHomepageAds } from "@/src/entities/advertisment/api/get-ads";
 import { Advertisement, PaginatedResponse } from "../entities/advertisment/model/types";
 import { apiFetchAuth } from "../shared/api/auth.client";
 import { useAuth } from "../features/context/auth-context";
@@ -13,16 +13,20 @@ const tabs = [
   { id: "recent", label: "Recently Viewed" },
 ];
 
-export default function TabsExample() {
+export default function TabsExample({
+  initialAds,
+}: {
+  initialAds: PaginatedResponse<Advertisement> | null;
+}) {
   const { user } = useAuth();
   const [page, setPage] = useState(1);
-  const [hasNext, setHasNext] = useState(false);
-  const PAGE_SIZE = 16;
+  const [hasNext, setHasNext] = useState(Boolean(initialAds?.next));
+  const useInitialAds = useRef(initialAds !== null);
 
   const [activeTab, setActiveTab] = useState("recommendations");
-  const [ads, setAds] = useState<Advertisement[]>([]);
+  const [ads, setAds] = useState<Advertisement[]>(initialAds?.results ?? []);
   const [likedAds, setLikedAds] = useState<Advertisement[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(initialAds === null);
 
 
   useEffect(() => {
@@ -45,9 +49,7 @@ export default function TabsExample() {
     setLoading(true);
 
     try {
-      let url = `/api/ads/?homepage=true&page=${pageNum}&page_size=${PAGE_SIZE}`;
-
-      const data = await apiFetch<PaginatedResponse<Advertisement>>(url);
+      const data = await getHomepageAds(pageNum);
 
       // Pinned ads are already ordered first by the backend across the
       // whole result set (not just within a page), so no client-side
@@ -74,7 +76,7 @@ export default function TabsExample() {
   // this effect and re-fetched "recommendations"/"recent" a second time).
   useEffect(() => {
     setPage(1);
-    if (activeTab === "favorites") return;
+    if (activeTab === "favorites" || useInitialAds.current) return;
     fetchAdsByTab(1);
   }, [activeTab]);
 
@@ -94,7 +96,11 @@ export default function TabsExample() {
         {tabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => {
+              if (tab.id === activeTab) return;
+              useInitialAds.current = false;
+              setActiveTab(tab.id);
+            }}
             className={`lg:m-0 lg:p-3 m-2 lg:text-xl text-lg cursor-pointer font-medium ${
               activeTab === tab.id
                 ? "text-blue-600 border-b-2 border-blue-600"

@@ -1,12 +1,17 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { API_URL } from "@/src/shared/api/base";
 import { useAuth } from "@/src/features/context/auth-context";
-import LocationMap from "../location-map/LocationMap";
 import AdsBlock from "../ad/AdBannerClient";
 import StickyAdBlock from "../ad/StickyBanner";
+
+// Leaflet reads browser globals when its module loads.
+const LocationMap = dynamic(() => import("../location-map/LocationMap"), {
+  ssr: false,
+});
 
 interface SubCategory {
   id: number;

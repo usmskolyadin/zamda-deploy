@@ -1,6 +1,12 @@
 import { apiFetch } from "@/src/shared/api/base";
-import { Advertisement } from "../model/types";
+import { Advertisement, PaginatedResponse } from "../model/types";
 
+export function getHomepageAds(page = 1) {
+  return apiFetch<PaginatedResponse<Advertisement>>(
+    `/api/ads/?homepage=true&page=${page}&page_size=16`,
+    { cache: "no-store" },
+  );
+}
 
 export async function getAdsBySubcategory(subcategorySlug: string, sort?: string): Promise<Advertisement[]> {
   const params = new URLSearchParams();
