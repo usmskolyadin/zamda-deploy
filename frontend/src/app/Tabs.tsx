@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ProductCard from "./ProductCard";
 import { getHomepageAds } from "@/src/entities/advertisment/api/get-ads";
 import { Advertisement, PaginatedResponse } from "../entities/advertisment/model/types";
@@ -19,14 +19,15 @@ export default function TabsExample({
   initialAds: PaginatedResponse<Advertisement> | null;
 }) {
   const { user } = useAuth();
-  const [page, setPage] = useState(1);
-  const [hasNext, setHasNext] = useState(Boolean(initialAds?.next));
-  const useInitialAds = useRef(initialAds !== null);
+  const [nextPage, setNextPage] = useState(initialAds ? (initialAds.next ? 2 : null) : 1);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const requestInFlight = useRef(false);
 
   const [activeTab, setActiveTab] = useState("recommendations");
   const [ads, setAds] = useState<Advertisement[]>(initialAds?.results ?? []);
   const [likedAds, setLikedAds] = useState<Advertisement[]>([]);
   const [loading, setLoading] = useState(initialAds === null);
+  const [loadError, setLoadError] = useState(false);
 
 
   useEffect(() => {
@@ -45,50 +46,52 @@ export default function TabsExample({
     fetchLikedAds();
   }, [user]);
 
-  const fetchAdsByTab = async (pageNum = 1) => {
+  const loadNextPage = useCallback(async () => {
+    if (nextPage === null || requestInFlight.current) return;
+
+    requestInFlight.current = true;
     setLoading(true);
+    setLoadError(false);
 
     try {
-      const data = await getHomepageAds(pageNum);
+      const data = await getHomepageAds(nextPage);
 
-      // Pinned ads are already ordered first by the backend across the
-      // whole result set (not just within a page), so no client-side
-      // re-sort is needed here.
-      setAds(prev =>
-        pageNum === 1
-          ? data.results
-          : [...prev, ...data.results]
-      );
-
-      setHasNext(Boolean(data.next));
+      setAds(previous => {
+        const loadedIds = new Set(previous.map(ad => ad.id));
+        return [...previous, ...data.results.filter(ad => !loadedIds.has(ad.id))];
+      });
+      setNextPage(data.next ? nextPage + 1 : null);
     } catch (e) {
       console.error("API error:", e);
-      setAds([]);
-      setHasNext(false);
+      setLoadError(true);
     } finally {
+      requestInFlight.current = false;
       setLoading(false);
     }
-  };
+  }, [nextPage]);
 
-  // Favorites is rendered straight from likedAds (fetched separately above) -
-  // it never needs its own network call, so it must not be in this effect's
-  // deps either: that was the bug (likedAds arriving after mount re-triggered
-  // this effect and re-fetched "recommendations"/"recent" a second time).
   useEffect(() => {
-    setPage(1);
-    if (activeTab === "favorites" || useInitialAds.current) return;
-    fetchAdsByTab(1);
-  }, [activeTab]);
+    if (nextPage === 1 && activeTab !== "favorites" && !loadError) {
+      void loadNextPage();
+    }
+  }, [activeTab, loadError, loadNextPage, nextPage]);
+
+  useEffect(() => {
+    const target = sentinel.current;
+    if (!target || loading || loadError) return;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void loadNextPage();
+    }, { rootMargin: "0px 0px 300px 0px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [activeTab, loading, loadError, loadNextPage]);
 
   const displayedAds = activeTab === "favorites" ? likedAds : ads;
-  const isLoading = activeTab === "favorites" ? false : loading;
-
-  const loadMore = () => {
-    const nextPage = page + 1;
-    setPage(nextPage);
-    fetchAdsByTab(nextPage);
-  };
-
+  const isLoading = activeTab !== "favorites" && loading;
+  const showLoadError = activeTab !== "favorites" && loadError;
 
   return (
     <div className="max-w-screen-xl mx-auto py-6 flex flex-col items-center">
@@ -96,11 +99,7 @@ export default function TabsExample({
         {tabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => {
-              if (tab.id === activeTab) return;
-              useInitialAds.current = false;
-              setActiveTab(tab.id);
-            }}
+            onClick={() => setActiveTab(tab.id)}
             className={`lg:m-0 lg:p-3 m-2 lg:text-xl text-lg cursor-pointer font-medium ${
               activeTab === tab.id
                 ? "text-blue-600 border-b-2 border-blue-600"
@@ -113,7 +112,7 @@ export default function TabsExample({
       </div>
 
       <div className="mt-4 w-full">
-        {isLoading ? (
+        {isLoading && !displayedAds.length ? (
           <div className="grid lg:grid-cols-4 gap-4 mt-6">
             {Array.from({ length: 4 }).map((_, i) => (
               <ProductCard key={i} loading />
@@ -125,18 +124,24 @@ export default function TabsExample({
               <ProductCard key={ad.id} ad={ad} />
             ))}
           </div>
-        ) : (
+        ) : !showLoadError && (
           <p className="text-center text-gray-500 mt-6">No ads found.</p>
         )}
-        {!isLoading && hasNext && activeTab !== "favorites" && (
-          <div className="flex justify-center mt-8">
-            <button
-              onClick={loadMore}
-              className="cursor-pointer px-6 py-3 rounded-3xl bg-[#2AAEF7] text-white font-medium hover:bg-blue-500 transition"
-            >
-              Load more
-            </button>
-          </div>
+        {activeTab !== "favorites" && nextPage !== null && (
+          <>
+            <div ref={sentinel} className="h-px" aria-hidden="true" />
+            {isLoading && displayedAds.length > 0 && (
+              <p role="status" className="mt-4 text-center text-gray-500">Loading ads…</p>
+            )}
+            {showLoadError && (
+              <p className="mt-4 text-center text-gray-600">
+                Could not load ads.{" "}
+                <button type="button" className="underline" onClick={loadNextPage}>
+                  Try again
+                </button>
+              </p>
+            )}
+          </>
         )}
       </div>
     </div>

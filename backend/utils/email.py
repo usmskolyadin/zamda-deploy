@@ -2,20 +2,49 @@ import os
 from sendgrid import SendGridAPIClient
 from sendgrid.helpers.mail import Mail
 from django.conf import settings
+import requests
+from django.conf import settings
 
 
 def send_email(to_email, subject, html_content, text_content=None):
-    message = Mail(
-        from_email=(settings.DEFAULT_FROM_EMAIL, "ZAMDA"),
-        to_emails=to_email,
-        subject=subject,
-        html_content=html_content,
-        plain_text_content=text_content,
-    )
+    url = "https://comms.twilio.com/v1/Emails"
+
+    payload = {
+        "from": {
+            "address": settings.DEFAULT_FROM_EMAIL,
+            "name": "ZAMDA",
+        },
+        "to": [
+            {
+                "address": to_email,
+            }
+        ],
+        "content": {
+            "subject": subject,
+            "html": html_content,
+        },
+    }
+
+    if text_content is not None:
+        payload["content"]["text"] = text_content
 
     try:
-        sg = SendGridAPIClient(settings.SENDGRID_API_KEY)
-        response = sg.send(message)
+        response = requests.post(
+            url,
+            json=payload,
+            auth=(
+                settings.TWILIO_ACCOUNT_SID,
+                settings.TWILIO_AUTH_TOKEN,
+            ),
+            timeout=15,
+        )
+        
+        if not response.ok:
+            raise RuntimeError(
+                f"Twilio Email error {response.status_code}: {response.text}"
+            )
+
         return response.status_code
-    except Exception as e:
-        raise Exception(f"SendGrid error: {str(e)}")
+
+    except requests.RequestException as e:
+        raise RuntimeError(f"Twilio Email error: {e}") from e
