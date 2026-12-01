@@ -10,7 +10,7 @@ import { useAuth } from "@/src/features/context/auth-context";
 import { FaCheck, FaCheckDouble, FaPaperclip } from "react-icons/fa";
 import BackButton from "@/src/widgets/back-button";
 import LoadingScreen from '@/src/components/LoadingScreen';
-import { SendIcon } from "lucide-react";
+import { ChevronLeft, SendIcon } from "lucide-react";
 
 const MAX_FILE_SIZE_MB = 15;
 
@@ -229,15 +229,22 @@ export default function Chat() {
   if (!chat) return <div className="bg-white h-screen w-full mx-auto p-4">Not defined</div>;
 
   return (
-    <div className="w-full">
-<section className="lg:h-[80dvh] h-[75dvh] flex flex-col overflow-hidden bg-white">
+    <div className="w-full max-lg:h-full">
+<section className="lg:h-[80dvh] h-full flex flex-col overflow-hidden bg-white">
   <div className="max-w-screen-xl mx-auto flex flex-1 w-full min-h-0 px-4 sm:px-6 lg:px-12">
     <Sidebar hideBanner={true}/>
 
     <div className="flex flex-col flex-1 min-w-0 lg:ml-24 min-h-0">
       
       <div className="flex items-center p-4 border-b border-gray-200 bg-white z-10 shrink-0">
-        <BackButton className="mr-2 p-1 lg:w-12 w-10" />
+        <Link
+          href="/messages"
+          aria-label="Back to messages"
+          className="mr-2 flex w-10 shrink-0 items-center justify-center rounded-full border border-black p-1 text-black lg:hidden"
+        >
+          <ChevronLeft size={28} />
+        </Link>
+        <BackButton className="mr-2 p-1 w-12 hidden lg:flex" />
 
         <img
           className="w-12 h-12 rounded-full object-cover"
@@ -266,7 +273,7 @@ export default function Chat() {
 <div
   ref={containerRef}
   onScroll={handleScroll}
-  className="flex-1 min-h-0 overflow-y-auto bg-gray-50 px-4 py-4 space-y-3 pb-4"
+  className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-gray-50 px-4 py-4 space-y-3 pb-4"
 >
         {messages.map((m, index) => (
           <div
@@ -354,7 +361,8 @@ export default function Chat() {
           border-t border-gray-200
           bg-white text-black
           p-3
-          sticky bottom-0
+          lg:sticky lg:bottom-0
+          max-lg:pb-[max(0.75rem,env(safe-area-inset-bottom))]
           min-w-0
         "
         >
@@ -434,13 +442,13 @@ export default function Chat() {
 
       {lightboxUrl && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center cursor-pointer"
+          className="absolute lg:fixed inset-0 z-50 bg-black/80 flex items-center justify-center cursor-pointer"
           onClick={() => setLightboxUrl(null)}
         >
           <img
             src={lightboxUrl}
             alt=""
-            className="max-w-[90vw] max-h-[90vh] object-contain cursor-default"
+            className="max-w-[90vw] max-h-[90%] lg:max-h-[90vh] object-contain cursor-default"
             onClick={e => e.stopPropagation()}
           />
         </div>

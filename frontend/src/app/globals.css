@@ -44,6 +44,23 @@ body {
   font-family: "Montserrat", sans-serif;
 }
 
+@media (width < 64rem) {
+  html:has(.chat-viewport),
+  body:has(.chat-viewport) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  .chat-viewport {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--chat-viewport-top, 0px);
+    height: var(--chat-viewport-height, 100dvh);
+    overflow: hidden;
+    background: white;
+  }
+}
+
 .line-clamp-3 {
   -webkit-line-clamp: 3;  
 }
