@@ -4,20 +4,22 @@ import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 
 interface NewsletterFormProps {
-  onSubmit: (subject: string, content: string) => Promise<void>;
+  onSubmit: (subject: string, content: string) => Promise<boolean>;
   isSending: boolean;
   mode: "all" | "selected";
+  selectedCount: number;
 }
 
-export default function NewsletterForm({ onSubmit, isSending, mode }: NewsletterFormProps) {
+export default function NewsletterForm({ onSubmit, isSending, mode, selectedCount }: NewsletterFormProps) {
   const [subject, setSubject] = useState("");
   const [content, setContent] = useState("");
   const [previewMode, setPreviewMode] = useState<"write" | "preview">("write");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSubmit(subject, content);
-    if (mode === "all") {
+    if (isSending || (mode === "selected" && selectedCount === 0)) return;
+    const sent = await onSubmit(subject, content);
+    if (sent && mode === "all") {
       setSubject("");
       setContent("");
     }
@@ -100,14 +102,14 @@ export default function NewsletterForm({ onSubmit, isSending, mode }: Newsletter
       <div className="flex justify-end">
         <button
           type="submit"
-          disabled={isSending}
+          disabled={isSending || (mode === "selected" && selectedCount === 0)}
           className="cursor-pointer bg-black text-white px-8 py-3 rounded-3xl font-bold hover:bg-gray-800 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
         >
           {isSending 
             ? "Sending..." 
             : mode === "all" 
               ? "Send to All Users" 
-              : `Send to Selected (${mode === "selected" ? "0" : ""})`
+              : `Send to Selected (${selectedCount})`
           }
         </button>
       </div>

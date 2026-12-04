@@ -1,8 +1,12 @@
+import logging
+
 import markdown
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
 
 from utils.email import send_email
+
+logger = logging.getLogger(__name__)
 
 def render_markdown_to_html(content: str) -> str:
     return markdown.markdown(content)
@@ -29,5 +33,15 @@ def send_newsletter_email(user, subject: str, markdown_content: str):
 
 
 def send_newsletter_to_users(users, subject: str, content: str):
-    for user in users:
-        send_newsletter_email(user, subject, content)
+    sent = failed = 0
+    for user in users.iterator():
+        if not user.email.strip():
+            continue
+        try:
+            send_newsletter_email(user, subject, content)
+        except RuntimeError:
+            logger.warning("Newsletter delivery failed for user %s", user.pk)
+            failed += 1
+        else:
+            sent += 1
+    return {"success": failed == 0, "sent": sent, "failed": failed}

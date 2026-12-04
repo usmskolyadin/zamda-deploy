@@ -1809,11 +1809,8 @@ class SendNewsletterToAllView(generics.GenericAPIView):
         subject = serializer.validated_data["subject"]
         content = serializer.validated_data["content"]
 
-        users = User.objects.all()
-
-        send_newsletter_to_users(users, subject, content)
-
-        return Response({"success": True})
+        users = User.objects.exclude(email="")
+        return Response(send_newsletter_to_users(users, subject, content))
     
 class AdBySlugView(APIView):
     def get(self, request, slug):
@@ -1844,26 +1841,8 @@ class SendNewsletterToSelectedView(generics.GenericAPIView):
         content = serializer.validated_data["content"]
         user_ids = serializer.validated_data.get("user_ids", [])
 
-        user_ids = [int(uid) for uid in user_ids]
-
         users = User.objects.filter(id__in=user_ids).exclude(email="")
-
-        print("USER IDS:", user_ids)
-        print("FOUND USERS:", users.count())
-
-        try:
-            send_newsletter_to_users(users, subject, content)
-        except Exception as e:
-            print("ERROR:", str(e))
-            return Response(
-                {"success": False, "error": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-        return Response({
-            "success": True,
-            "sent": users.count()
-        })
+        return Response(send_newsletter_to_users(users, subject, content))
             
 class VerifyCodeView(generics.GenericAPIView):
     serializer_class = VerifyCodeSerializer
@@ -2041,6 +2020,7 @@ from rest_framework.filters import SearchFilter
 class UserListView(ListAPIView):
     queryset = (
         User.objects
+        .order_by("id")
         .select_related("profile")
         .only(
             "id",

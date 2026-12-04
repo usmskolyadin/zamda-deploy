@@ -5,7 +5,7 @@ import { apiFetchAuth } from "@/src/shared/api/auth.client";
 import { FaSearch, FaCheckCircle, FaRegCircle } from "react-icons/fa";
 
 interface User {
-  id: string;
+  id: number;
   username: string;
   email: string;
   first_name?: string;
@@ -18,54 +18,68 @@ interface User {
 }
 
 interface UserSelectorProps {
-  selectedUsers: string[];
-  onSelectionChange: (users: string[]) => void;
+  selectedUsers: number[];
+  onSelectionChange: (users: number[]) => void;
 }
 
 export default function UserSelector({ selectedUsers, onSelectionChange }: UserSelectorProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  const [selectAll, setSelectAll] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(50);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchUsers = async () => {
+      setLoading(true);
+      setLoadError(false);
       try {
-        const response = await apiFetchAuth("/api/users/");
-        setUsers(response.results || []);
-        console.log(response.results)
-      } catch (error) {
-        console.error("Error fetching users:", error);
+        const recipients: User[] = [];
+        for (let page = 1; ; page++) {
+          const response = await apiFetchAuth<{ results: User[]; next: string | null }>(
+            `/api/users/?page=${page}`,
+            { signal: controller.signal },
+          );
+          recipients.push(...response.results.filter(user => user.email.trim()));
+          if (!response.next) break;
+        }
+        if (!controller.signal.aborted) setUsers(recipients);
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
-    fetchUsers();
-  }, []);
+    void fetchUsers();
+    return () => controller.abort();
+  }, [attempt]);
 
+  const query = searchTerm.trim().toLowerCase();
   const filteredUsers = users.filter(user =>
-    user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    user.first_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    user.last_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    user.username?.toLowerCase().includes(searchTerm.toLowerCase())
+    [user.email, user.full_name, user.first_name, user.last_name, user.username]
+      .some(value => value?.toLowerCase().includes(query))
   );
+  const selectedIds = new Set(selectedUsers);
+  const allMatchingSelected = filteredUsers.length > 0 &&
+    filteredUsers.every(user => selectedIds.has(user.id));
 
-  const toggleUser = (userId: string) => {
-    const newSelection = selectedUsers.includes(userId)
+  const toggleUser = (userId: number) => {
+    const newSelection = selectedIds.has(userId)
       ? selectedUsers.filter(id => id !== userId)
       : [...selectedUsers, userId];
     onSelectionChange(newSelection);
-    setSelectAll(false);
   };
 
   const toggleSelectAll = () => {
-    if (selectAll) {
-      onSelectionChange([]);
+    const matchingIds = new Set(filteredUsers.map(user => user.id));
+    if (allMatchingSelected) {
+      onSelectionChange(selectedUsers.filter(id => !matchingIds.has(id)));
     } else {
-      onSelectionChange(filteredUsers.map(u => u.id));
+      onSelectionChange([...new Set([...selectedUsers, ...matchingIds])]);
     }
-    setSelectAll(!selectAll);
   };
 
   if (loading) {
@@ -73,6 +87,17 @@ export default function UserSelector({ selectedUsers, onSelectionChange }: UserS
       <div className="text-center py-8">
         <p className="text-gray-500">Loading users...</p>
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <p role="alert" className="p-4 text-gray-700">
+        Could not load recipients.{" "}
+        <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>
+          Try again
+        </button>
+      </p>
     );
   }
 
@@ -86,7 +111,10 @@ export default function UserSelector({ selectedUsers, onSelectionChange }: UserS
             placeholder="Search users by email or name..."
             className="w-full pl-10 pr-4 py-2 border border-gray-300 text-black rounded-3xl focus:outline-none focus:border-black"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setVisibleCount(50);
+            }}
           />
         </div>
       </div>
@@ -96,10 +124,11 @@ export default function UserSelector({ selectedUsers, onSelectionChange }: UserS
           <button
             type="button"
             onClick={toggleSelectAll}
+            disabled={!filteredUsers.length}
             className="flex items-center gap-2 text-sm font-medium text-gray-700 hover:text-black"
           >
-            {selectAll ? <FaCheckCircle className="text-black" /> : <FaRegCircle />}
-            <span>Select All ({filteredUsers.length})</span>
+            {allMatchingSelected ? <FaCheckCircle className="text-black" /> : <FaRegCircle />}
+            <span>{allMatchingSelected ? "Deselect" : "Select"} {query ? "All Matches" : "All"} ({filteredUsers.length})</span>
           </button>
           {selectedUsers.length > 0 && (
             <span className="ml-auto text-sm text-gray-500">
@@ -108,14 +137,14 @@ export default function UserSelector({ selectedUsers, onSelectionChange }: UserS
           )}
         </div>
 
-{filteredUsers.map(user => (
+{filteredUsers.slice(0, visibleCount).map(user => (
   <div
     key={user.id}
     className="p-3 border-b border-gray-100 hover:bg-gray-50 cursor-pointer flex items-center gap-3"
     onClick={() => toggleUser(user.id)}
   >
     {/* чекбокс */}
-    {selectedUsers.includes(user.id) ? (
+    {selectedIds.has(user.id) ? (
       <FaCheckCircle className="text-black flex-shrink-0" />
     ) : (
       <FaRegCircle className="text-gray-400 flex-shrink-0" />
@@ -166,6 +195,11 @@ export default function UserSelector({ selectedUsers, onSelectionChange }: UserS
   </div>
 ))}
 
+        {visibleCount < filteredUsers.length && (
+          <button type="button" className="w-full p-3 text-sm text-black underline" onClick={() => setVisibleCount(count => count + 50)}>
+            Show more users ({visibleCount} of {filteredUsers.length} shown)
+          </button>
+        )}
         {filteredUsers.length === 0 && (
           <div className="p-8 text-center text-gray-500">
             No users found matching your search

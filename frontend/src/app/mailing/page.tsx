@@ -13,6 +13,10 @@ export default function NewsletterPage() {
   const { user, isInitialized } = useAuth();
   const router = useRouter();
   const isStaff = !!user && (user.is_staff || user.is_superuser);
+  const [selectedUsers, setSelectedUsers] = useState<number[]>([]);
+  const [isSending, setIsSending] = useState(false);
+  const [sendMode, setSendMode] = useState<"all" | "selected">("all");
+  const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isInitialized) return;
@@ -21,56 +25,31 @@ export default function NewsletterPage() {
 
   if (!isInitialized) return <LoadingScreen message="Loading..." />;
   if (!isStaff) return <LoadingScreen message="Redirecting..." />;
-  const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
-  const [isSending, setIsSending] = useState(false);
-  const [sendMode, setSendMode] = useState<"all" | "selected">("all");
-  const [status, setStatus] = useState<string | null>(null);
-  
-  const handleSendToAll = async (subject: string, content: string) => {
-    setIsSending(true);
-    setStatus(null);
-
-    try {
-      const response = await apiFetchAuth("/api/newsletter/send-all/", {
-        method: "POST",
-        body: JSON.stringify({ subject, content }),
-      });
-
-      if (response.success) {
-        setStatus("✅ Sent to all users");
-      }
-    } catch (error) {
-      setStatus("❌ Failed to send");
-    } finally {
-      setIsSending(false);
-    }
-  };
-
-  const handleSendToSelected = async (subject: string, content: string) => {
-    if (selectedUsers.length === 0) {
-      setStatus("⚠️ Select users first");
-      return;
-    }
+  const handleSend = async (subject: string, content: string) => {
+    const sendToAll = sendMode === "all";
+    if (isSending || (!sendToAll && selectedUsers.length === 0)) return false;
 
     setIsSending(true);
     setStatus(null);
 
     try {
-      const response = await apiFetchAuth("/api/newsletter/send-selected/", {
+      const { success, sent, failed } = await apiFetchAuth<{
+        success: boolean;
+        sent: number;
+        failed: number;
+      }>(sendToAll ? "/api/newsletter/send-all/" : "/api/newsletter/send-selected/", {
         method: "POST",
-        body: JSON.stringify({
-          subject,
-          content,
-          user_ids: selectedUsers, 
-        })
+        body: JSON.stringify(sendToAll ? { subject, content } : {
+          subject, content, user_ids: selectedUsers,
+        }),
       });
 
-      if (response.success) {
-        setStatus(`✅ Sent to ${selectedUsers.length} users`);
-        setSelectedUsers([]);
-      }
-    } catch (error) {
-      setStatus("❌ Failed to send");
+      setStatus(failed ? `Sent: ${sent}. Failed: ${failed}.` : `Sent to ${sent} users.`);
+      if (success && !sendToAll) setSelectedUsers([]);
+      return success;
+    } catch {
+      setStatus("Could not confirm the mailing result.");
+      return false;
     } finally {
       setIsSending(false);
     }
@@ -94,6 +73,7 @@ export default function NewsletterPage() {
                       : "bg-gray-100 text-gray-600 hover:bg-gray-200"
                   }`}
                   onClick={() => setSendMode("all")}
+                  disabled={isSending}
                 >
                   Send to All Users
                 </button>
@@ -104,28 +84,30 @@ export default function NewsletterPage() {
                       : "bg-gray-100 text-gray-600 hover:bg-gray-200"
                   }`}
                   onClick={() => setSendMode("selected")}
+                  disabled={isSending}
                 >
                   Send to Selected Users
                 </button>
               </div>
 
               {sendMode === "selected" && (
-                <div className="mb-6">
+                <fieldset className="mb-6" disabled={isSending}>
                   <UserSelector 
                     selectedUsers={selectedUsers}
                     onSelectionChange={setSelectedUsers}
                   />
-                </div>
+                </fieldset>
               )}
               {status && (
-                <div className="mt-4 text-sm font-medium text-gray-700">
+                <div role="status" className="mt-4 text-sm font-medium text-gray-700">
                   {status}
                 </div>
               )}
               <NewsletterForm
-                onSubmit={sendMode === "all" ? handleSendToAll : handleSendToSelected}
+                onSubmit={handleSend}
                 isSending={isSending}
                 mode={sendMode}
+                selectedCount={selectedUsers.length}
               />
             </div>
 
