@@ -1,72 +1,61 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/src/features/context/auth-context";
 import { API_URL } from "@/src/shared/api/base";
+import { consumeOAuthState } from "@/src/shared/api/oauth-state";
 
 export default function GoogleCallbackClient() {
   const params = useSearchParams();
-  const router = useRouter();
   const { login } = useAuth();
+  const exchangeStarted = useRef(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const code = params?.get("code");
-    const state = params?.get("state");
+    if (exchangeStarted.current) return;
+    exchangeStarted.current = true;
 
-    if (!code) {
-      router.replace(state || "/login");
+    const code = params.get("code");
+    const returnTo = consumeOAuthState("google", params.get("state"))?.returnTo;
+    if (!code || !returnTo) {
+      setError("Sign-in could not be verified. Please start again.");
       return;
     }
 
-  const handleGoogleLogin = async () => {
-    try {
-      const tokenRes = await fetch(`${API_URL}/api/auth/google/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
+    async function exchange(destination: string) {
+      try {
+        const response = await fetch(`${API_URL}/api/auth/google/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        const tokens = await response.json();
+        if (!response.ok || !tokens.access) {
+          setError(tokens.detail || "Google sign-in failed.");
+          return;
+        }
 
-      if (!tokenRes.ok) {
-        throw new Error("Google auth failed");
+        const userResponse = await fetch(`${API_URL}/api/users/me/`, {
+          headers: { Authorization: `Bearer ${tokens.access}` },
+        });
+        if (!userResponse.ok) throw new Error("Could not load account.");
+
+        await login(tokens.access, tokens.refresh, await userResponse.json());
+        window.location.replace(destination);
+      } catch {
+        setError("Sign-in failed. Please try again.");
       }
-
-      const tokenData = await tokenRes.json();
-
-      if (!tokenData.access) {
-        throw new Error("No access token");
-      }
-
-      const userRes = await fetch(`${API_URL}/api/users/me/`, {
-        headers: {
-          Authorization: `Bearer ${tokenData.access}`,
-        },
-      });
-
-      if (!userRes.ok) {
-        throw new Error("User fetch failed");
-      }
-
-      const userData = await userRes.json();
-
-      await login(tokenData.access, tokenData.refresh, userData);
-
-      // Redirect back to the originating page if provided via `state`,
-      // otherwise fall back to the listings page.
-      window.location.replace(state || "/listings");
-    } catch (err) {
-      console.error(err);
-      router.replace(state || "/login");
     }
-  };
 
-    handleGoogleLogin();
-  }, [params, router, login]);
+    void exchange(returnTo);
+  }, [params, login]);
 
   return (
-    <p className="bg-white h-screen flex items-center justify-center text-black">
-      Signing in with Google…
-    </p>
+    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-white text-black">
+      <p role="status">{error || "Signing in with Google?"}</p>
+      {error && <Link href="/login" className="underline">Back to sign in</Link>}
+    </div>
   );
 }

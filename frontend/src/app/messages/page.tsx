@@ -1,5 +1,6 @@
 "use client"
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import Link from "next/link";
 import Image from "next/image";
 import { FaArrowRight, FaStar } from "react-icons/fa";
@@ -153,7 +154,7 @@ if (loading) return <LoadingScreen />;
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <img
-                  src={partner.profile.avatar || "/default-avatar.png"}
+                  src={avatarSrc(partner.profile?.avatar)}
                   className="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border border-gray-200 flex-shrink-0"
                 />
                 <div className="flex flex-col min-w-0 flex-1">

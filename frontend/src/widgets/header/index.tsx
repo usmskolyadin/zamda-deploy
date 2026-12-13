@@ -1,5 +1,6 @@
 'use client'
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import Link from 'next/link'
 import React, { useEffect, useState } from 'react'
 import CategoryDropdown from '../category-dropdown'
@@ -145,7 +146,7 @@ export default function Header() {
                       </h2>
                       <img
                         className="rounded-full bg-white max-w-10 max-h-10 min-w-10 min-h-10 object-cover"
-                        src={user?.profile?.avatar}
+                        src={avatarSrc(user?.profile?.avatar)}
                         alt=""
                       />
                     </div>
@@ -177,7 +178,7 @@ export default function Header() {
                             </h2>
                             <img
                               className="rounded-full min-w-10 min-h-10 max-w-10 max-h-10 object-cover"
-                              src={user?.profile?.avatar}
+                              src={avatarSrc(user?.profile?.avatar)}
                               alt=""
                             />
                           </div>

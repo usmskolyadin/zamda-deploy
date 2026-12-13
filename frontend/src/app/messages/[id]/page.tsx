@@ -1,5 +1,6 @@
 "use client"
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import Link from "next/link";
 import Sidebar from "@/src/widgets/sidebar";
 import ThreeDotsDropdown from "@/src/widgets/dots";
@@ -226,7 +227,12 @@ export default function Chat() {
 
   if (!accessToken) return <div className="w-full  h-screen flex items-center justify-center bg-white"><p className="text-xl text-black">Login to view messages</p></div>;
   if (loading) return <LoadingScreen />;
-  if (!chat) return <div className="bg-white h-screen w-full mx-auto p-4">Not defined</div>;
+  if (!chat) return <div className="bg-white h-screen w-full mx-auto p-4">Chat not found</div>;
+
+  const titleCharacters = Array.from(chat.ad_title);
+  const mobileAdTitle = titleCharacters.length > 22
+    ? titleCharacters.slice(0, 22).join("").trimEnd() + "?"
+    : chat.ad_title;
 
   return (
     <div className="w-full max-lg:h-full">
@@ -247,23 +253,25 @@ export default function Chat() {
         <BackButton className="mr-2 p-1 w-12 hidden lg:flex" />
 
         <img
-          className="w-12 h-12 rounded-full object-cover"
+          className="size-12 shrink-0 rounded-full object-cover"
+          alt=""
           src={
             chat.buyer.id === user?.id
-              ? chat.seller.profile.avatar || "/default-avatar.png"
-              : chat.buyer.profile.avatar || "/default-avatar.png"
+              ? avatarSrc(chat.seller.profile?.avatar)
+              : avatarSrc(chat.buyer.profile?.avatar)
           }
         />
 
-        <div className="ml-3 flex-1">
-          <h1 className="text-lg font-bold text-black leading-tight">
+        <div className="ml-3 min-w-0 flex-1">
+          <h1 className="truncate text-lg font-bold text-black leading-tight">
             {chat.buyer.id === user?.id
               ? `${chat.seller.first_name} ${chat.seller.last_name}`
               : `${chat.buyer.first_name} ${chat.buyer.last_name}`}
           </h1>
 
-          <p className="text-xs text-gray-500 truncate">
-            {chat.ad_title}
+          <p className="truncate text-xs text-gray-500" title={chat.ad_title}>
+            <span className="lg:hidden">{mobileAdTitle}</span>
+            <span className="hidden lg:inline">{chat.ad_title}</span>
           </p>
         </div>
 

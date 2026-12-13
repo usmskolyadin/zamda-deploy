@@ -1,5 +1,6 @@
 "use client";
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -110,7 +111,7 @@ export default function FollowingPage() {
       {/* LEFT */}
       <div className="flex items-center gap-4">
         <img
-          src={u.profile.avatar || "/default-avatar.png"}
+          src={avatarSrc(u.profile?.avatar)}
           className="
             min-w-14 max-w-14 min-h-14 max-h-14
             rounded-full

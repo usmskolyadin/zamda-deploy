@@ -1,5 +1,6 @@
 "use client";
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { FaStar } from "react-icons/fa";
@@ -117,7 +118,7 @@ const deleteReview = async (id: number) => {
           <div className="lg:w-1/4">
             <div className="flex-col items-center justify-between lg:border-b border-gray-300 py-3">
               <img
-                src={profile.avatar}
+                src={avatarSrc(profile.avatar)}
                 width={200}
                 height={200}
                 alt="Avatar"

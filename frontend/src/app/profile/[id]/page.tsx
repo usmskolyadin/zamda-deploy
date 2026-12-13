@@ -1,5 +1,6 @@
 "use client";
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import Link from "next/link";
 import { FaStar } from "react-icons/fa";
 import { useEffect, useState } from "react";
@@ -132,7 +133,7 @@ useEffect(() => {
           <div className="lg:w-1/4">
             <div className="flex-col items-center justify-between lg:border-b border-gray-300 py-3">
               <img
-                src={profile.avatar}
+                src={avatarSrc(profile.avatar)}
                 width={200}
                 height={200}
                 alt="Avatar"

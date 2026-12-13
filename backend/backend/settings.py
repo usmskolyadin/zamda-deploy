@@ -7,7 +7,7 @@ load_dotenv(BASE_DIR / ".env")
 
 SECRET_KEY = os.getenv("SECRET_KEY")
 
-DEBUG = os.getenv("DEBUG")
+DEBUG = os.getenv("DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
 
 ALLOWED_HOSTS = [
     "zamda.com",
@@ -22,8 +22,9 @@ CSRF_TRUSTED_ORIGINS = [
     "https://www.zamda.com",
 ]
 
-CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOWED_ORIGINS = [
+    "https://zamda.com",
+    "https://www.zamda.com",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 ]
@@ -56,6 +57,12 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 18,
+    "NUM_PROXIES": 1,
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": "30/min",
+        "verification_send": "5/min",
+        "verification_check": "15/min",
+    },
     
     "DEFAULT_FILTER_BACKENDS": [
         "django_filters.rest_framework.DjangoFilterBackend",

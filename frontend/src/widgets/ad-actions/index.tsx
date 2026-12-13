@@ -1,5 +1,6 @@
 "use client";
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/src/features/context/auth-context";
@@ -343,7 +344,7 @@ export default function AdActions({ ad }: AdPageProps) {
           </div>
         </Link>
         <img
-          src={`${ad.owner.profile?.avatar}`}
+          src={avatarSrc(ad.owner.profile?.avatar)}
           width={200}
           height={200}
           alt="Profile image"

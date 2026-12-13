@@ -8,6 +8,7 @@ from .utlis import send_sms
 from .models import Message, Chat, PushSubscription
 from .models import UserProfile, UserVerification
 from utils.email import send_email
+from .services.push_endpoints import PushSession, is_supported_push_endpoint
 
 
 from django.db.models.signals import post_save
@@ -131,19 +132,24 @@ def send_push_notification(recipient, title, body, chat_id):
     }
 
     for sub in subscriptions:
+        if not is_supported_push_endpoint(sub.endpoint):
+            continue
         try:
-            webpush(
-                subscription_info={
-                    "endpoint": sub.endpoint,
-                    "keys": {
-                        "p256dh": sub.p256dh_key,
-                        "auth": sub.auth_key,
+            with PushSession() as session:
+                webpush(
+                    subscription_info={
+                        "endpoint": sub.endpoint,
+                        "keys": {
+                            "p256dh": sub.p256dh_key,
+                            "auth": sub.auth_key,
+                        },
                     },
-                },
-                data=payload,
-                vapid_private_key=vapid_private_key,
-                vapid_claims=vapid_claims,
-            )
+                    data=payload,
+                    vapid_private_key=vapid_private_key,
+                    vapid_claims=vapid_claims.copy(),
+                    timeout=10,
+                    requests_session=session,
+                )
         except Exception as e:
             if hasattr(e, "response") and e.response.status_code in (410, 404):
                 sub.delete()

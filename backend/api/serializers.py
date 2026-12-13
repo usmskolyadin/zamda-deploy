@@ -273,12 +273,17 @@ class UserVerificationSerializer(serializers.ModelSerializer):
             "phone_number",
         ]
 
+class PublicVerificationSerializer(UserVerificationSerializer):
+    class Meta(UserVerificationSerializer.Meta):
+        fields = ("google_verified", "facebook_verified", "phone_verified", "phone_number")
+
+
 class ProfileSerializer(serializers.ModelSerializer):
     reviews = ReviewSerializer(many=True, read_only=True)
     username = serializers.CharField(source="user.username")
     first_name = serializers.CharField(source="user.first_name")
     last_name = serializers.CharField(source="user.last_name")
-    verification = UserVerificationSerializer(source="user.verification", read_only=True)
+    verification = PublicVerificationSerializer(source="user.verification", read_only=True)
     rating = serializers.SerializerMethodField()
     reviews_count = serializers.SerializerMethodField()
     followers_count = serializers.IntegerField(read_only=True)
@@ -390,11 +395,11 @@ class UserFollowingSerializer(serializers.ModelSerializer):
     
 class OwnerSerializer(serializers.ModelSerializer):
     profile = ProfileSerializer(read_only=True)
-    verification = UserVerificationSerializer(read_only=True)
+    verification = PublicVerificationSerializer(read_only=True)
     
     class Meta:
         model = User
-        fields = ["id", "username", "first_name", "last_name", "email", "profile", "verification"]
+        fields = ["id", "username", "first_name", "last_name", "profile", "verification"]
 
 EXPIRATION_DAYS = 30
 
@@ -737,11 +742,19 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         request = self.context.get('request')
+        files = request.FILES.getlist("images")
+        if len(files) > 5:
+            raise serializers.ValidationError({"images": "Attach up to five images."})
+        image_field = serializers.ImageField()
+        for file in files:
+            if file.size > 15 * 1024 * 1024:
+                raise serializers.ValidationError({"images": "Each image must be 15 MB or smaller."})
+            image_field.run_validation(file)
+
         validated_data['sender'] = request.user
         message = super().create(validated_data)
 
-        files = request.FILES.getlist("images")
-        for f in files[:5]:
+        for f in files:
             MessageImage.objects.create(message=message, image=f)
 
         return message
@@ -825,6 +838,13 @@ from django.contrib.auth.hashers import make_password
 from .models import PushSubscription
 
 class PushSubscriptionSerializer(serializers.ModelSerializer):
+    def validate_endpoint(self, endpoint):
+        from .services.push_endpoints import is_supported_push_endpoint
+
+        if not is_supported_push_endpoint(endpoint):
+            raise serializers.ValidationError("Unsupported push service.")
+        return endpoint
+
     class Meta:
         model = PushSubscription
         fields = ("id", "endpoint", "p256dh_key", "auth_key", "created_at")

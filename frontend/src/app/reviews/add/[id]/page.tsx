@@ -1,5 +1,6 @@
 "use client";
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/src/features/context/auth-context";
 import { apiFetchAuth } from "@/src/shared/api/auth";
@@ -110,7 +111,7 @@ const submit = async () => {
         <div className="max-w-screen-xl lg:flex mx-auto px-4 sm:px-6 lg:px-12">
           <div className="lg:w-1/4 ">
             <img
-              src={profile.avatar || "/default-avatar.png"}
+              src={avatarSrc(profile.avatar)}
               alt="Avatar"
               className=" w-24 h-24 rounded-full object-cover border border-gray-400"
             />

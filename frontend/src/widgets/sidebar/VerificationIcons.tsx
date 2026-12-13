@@ -10,6 +10,8 @@ import {
 } from "react-icons/fa";
 
 import { apiFetchAuth } from "@/src/shared/api/auth.client";
+import { startFacebookLogin } from "@/src/shared/api/facebook-login";
+import { createOAuthState } from "@/src/shared/api/oauth-state";
 import { PhoneIcon } from "@/src/shared/ui/PhoneIcon";
 
 import PhoneVerificationModal from "./PhoneVerificationModal";
@@ -29,16 +31,15 @@ export default function VerificationIcons({
   const verification = user?.verification;
   console.log("Verification status:", user?.verification);
 
-  const connectFacebook = () => {
-    const params = new URLSearchParams({
-      client_id: process.env.NEXT_PUBLIC_FACEBOOK_CLIENT_ID!,
-      redirect_uri: `${process.env.NEXT_PUBLIC_MAIN_URL}/facebook-callback`,
-      response_type: "code",
-      scope: "email,public_profile",
-    });
+  const [facebookError, setFacebookError] = useState("");
 
-    window.location.href =
-      `https://www.facebook.com/v19.0/dialog/oauth?${params}`;
+  const connectFacebook = async () => {
+    setFacebookError("");
+    try {
+      await startFacebookLogin(window.location.pathname + window.location.search, true);
+    } catch (error) {
+      setFacebookError(error instanceof Error ? error.message : "Could not connect Facebook.");
+    }
   };
 
   const googleLogin = () => {
@@ -50,7 +51,7 @@ export default function VerificationIcons({
       response_type: "code",
       scope: "email profile",
       prompt: "select_account",
-      state: currentState,
+      state: createOAuthState("google", currentState),
     });
 
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
@@ -58,6 +59,7 @@ export default function VerificationIcons({
 
   return (
     <>
+      {facebookError && <p role="alert" className="text-sm text-red-600">{facebookError}</p>}
       <div className="flex items-center gap-4 mt-2">
 
         <button

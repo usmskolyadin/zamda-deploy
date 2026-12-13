@@ -1,3 +1,4 @@
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import { useAuth } from '@/src/features/context/auth-context';
 import { useAds } from '@/src/features/hooks/use-ad';
 import Link from 'next/link';
@@ -54,7 +55,7 @@ export default function Sidebar({notHideOnPhone, hideBanner}: SidebarProps) {
             <div className="max-w-[712px]">
                   <div className="flex-col items-center justify-between lg:border-b border-gray-300 py-3">
                     <img
-                        src={user?.profile.avatar}
+                        src={avatarSrc(user?.profile?.avatar)}
                         width={200}
                         height={200}
                         alt="Your avatar"
@@ -132,7 +133,7 @@ export default function Sidebar({notHideOnPhone, hideBanner}: SidebarProps) {
                 <div className="py-3 flex flex-col border-b border-gray-300">
                     <Link className="hover:underline text-[#2AAEF7]" href="/listings"><span className="text-[#2AAEF7] text-md h-12">My Listings</span> </Link>
                     <Link className="hover:underline text-[#2AAEF7]" href={`/reviews/${user?.profile.id}`}><span className="text-[#2AAEF7] text-md h-12">My Reviews</span> </Link>
-                    <Link className="hover:underline text-[#2AAEF7]" href="/notifications"><span className="text-[#2AAEF7] text-md h-12">Notificaitons</span></Link>
+                    <Link className="hover:underline text-[#2AAEF7]" href="/notifications"><span className="text-[#2AAEF7] text-md h-12">Notifications</span></Link>
                     <Link className="hover:underline text-[#2AAEF7]" href="/favorites"><span className="text-[#2AAEF7] text-md h-12">Favorites</span></Link>
                     <Link className="hover:underline text-[#2AAEF7]" href="/messages"><span className="text-[#2AAEF7] text-md h-12">Messages</span></Link>
                     {(user?.is_staff || user?.is_superuser) && (

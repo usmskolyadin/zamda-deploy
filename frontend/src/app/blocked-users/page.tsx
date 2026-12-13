@@ -1,5 +1,6 @@
 "use client";
 
+import { avatarSrc } from "@/src/shared/ui/avatar-src";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -126,7 +127,7 @@ export default function BlockedUsersPage() {
                     {/* LEFT */}
                     <div className="flex items-center gap-4 min-w-0">
                       <img
-                        src={u.avatar || "/default-avatar.png"}
+                        src={avatarSrc(u.avatar)}
                         alt=""
                         className="
                           min-w-14 max-w-14 min-h-14 max-h-14

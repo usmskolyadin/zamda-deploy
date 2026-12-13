@@ -2,9 +2,11 @@
 
 import { useAuth } from "@/src/features/context/auth-context";
 import { API_URL } from "@/src/shared/api/base";
+import { startFacebookLogin } from "@/src/shared/api/facebook-login";
+import { createOAuthState } from "@/src/shared/api/oauth-state";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
 import Link from "next/link";
-import { redirect, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { FaFacebook } from "react-icons/fa";
 
@@ -20,33 +22,27 @@ const googleLogin = () => {
     response_type: "code",
     scope: "email profile",
     prompt: "select_account",
+    state: createOAuthState("google", "/listings"),
   });
 
   window.location.href =
     `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
 };
 
-const facebookLogin = () => {
-  const currentState = window.location.pathname + window.location.search;
-
-  const params = new URLSearchParams({
-    client_id: process.env.NEXT_PUBLIC_FACEBOOK_CLIENT_ID!,
-    redirect_uri: `${process.env.NEXT_PUBLIC_MAIN_URL}/facebook-callback`,
-    response_type: "code",
-    scope: "email,public_profile",
-    state: currentState,
-  });
-
-  window.location.href =
-    `https://www.facebook.com/v19.0/dialog/oauth?${params}`;
-};
-
 export default function Login() {
   const { login } = useAuth();
   const [formData, setFormData] = useState<FormData>({ email: '', password: '' });
   const [error, setError] = useState<string>('');
-  const [success, setSuccess] = useState<string>('');
   const router = useRouter();
+
+  const facebookLogin = async () => {
+    setError("");
+    try {
+      await startFacebookLogin("/listings");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Facebook sign-in is unavailable.");
+    }
+  };
 
   const handleChange = (e: any) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -56,89 +52,25 @@ export default function Login() {
     e.preventDefault();
 
     setError('');
-    setSuccess('');
-
-    console.log("=== LOGIN START ===");
-    console.log("API_URL:", API_URL);
-    console.log("Final login URL:", `${API_URL}api/login/`);
-    console.log("FormData:", formData);
 
     try {
-      console.log("Sending LOGIN request...");
-
       const response = await fetch(`${API_URL}/api/login/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: formData.email,
-          password: formData.password,
-        }),
-      }).catch(err => {
-        console.error("FETCH FAILED BEFORE RESPONSE:", err);
-        throw err;
+        body: JSON.stringify({ username: formData.email, password: formData.password }),
       });
-
-      console.log("Raw response:", response);
-      console.log("Status:", response.status);
-      console.log("Status text:", response.statusText);
-      console.log("Headers:");
-      response.headers.forEach((v, k) => console.log(`  ${k}: ${v}`));
-
-      let data;
-      try {
-        data = await response.json();
-        console.log("Parsed JSON:", data);
-      } catch (jsonErr) {
-        console.error("JSON PARSE ERROR:", jsonErr);
-        const text = await response.text();
-        console.error("Raw text response:", text);
-        setError("Server returned invalid JSON");
-        return;
-      }
+      const data = await response.json();
 
       if (!response.ok) {
-        console.log("Response not OK. Showing error...");
-        console.log("Backend detail:", data?.detail);
-        setError(data?.detail || "Invalid credentials");
+        setError(data.detail || "Invalid credentials");
         return;
       }
 
-      console.log("Login successful. Access token:", data.access);
-
-      const userUrl = `${API_URL}/api/users/me/`;
-      console.log("Fetching user info from:", userUrl);
-
-      // const userRes = await fetch(userUrl, {
-      //   headers: { Authorization: `Bearer ${data.access}` },
-      // });
-
-      // console.log("Raw userRes:", userRes);
-      // console.log("userRes status:", userRes.status);
-
-      // let userData;
-      // try {
-      //   userData = await userRes.json();
-      //   console.log("Parsed userData:", userData);
-      // } catch (err2) {
-      //   console.error("USER JSON ERROR:", err2);
-      //   const raw = await userRes.text();
-      //   console.error("Raw userRes text:", raw);
-      //   setError("Could not parse user info");
-      //   return;
-      // }
-
-      // console.log("Calling login() with tokens and user data...");
-      login(data.access, data.refresh, data.user);
-
-      console.log("Redirecting to /listings ...");
+      await login(data.access, data.refresh, data.user);
       router.push("/listings");
-
-    } catch (err: any) {
-      console.error("GLOBAL CATCH ERROR:", err);
-      setError("Network error. Please try again later.");
+    } catch {
+      setError("Sign-in failed. Please try again later.");
     }
-
-    console.log("=== LOGIN END ===");
   };
 const [showPassword, setShowPassword] = useState(false);
   return (
@@ -147,7 +79,7 @@ const [showPassword, setShowPassword] = useState(false);
         <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-12">
           <p className="text-gray-500 pb-2"><Link href="/">Home</Link> / <Link href="/">Login</Link></p>
           <div className="lg:flex">
-            <h1 className="mx-auto text-black font-bold text-4xl py-4 text-center">Sign in for Zamda</h1>
+            <h1 className="mx-auto text-black font-bold text-4xl py-4 text-center">Sign in to Zamda</h1>
           </div>
         </div>
       </section>
@@ -225,7 +157,6 @@ const [showPassword, setShowPassword] = useState(false);
               </p>
 
               {error && <p className="text-red-500 mt-2 text-center">{error}</p>}
-              {success && <p className="text-green-500 mt-2 text-center">{success}</p>}
 
               <p className="text-black mt-4 text-center">
                 Don{"'"}t have an account? <Link className="underline" href="/register">Sign up</Link>

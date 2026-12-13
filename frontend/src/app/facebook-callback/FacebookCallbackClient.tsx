@@ -1,108 +1,68 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { API_URL } from "@/src/shared/api/base";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/src/features/context/auth-context";
+import { API_URL } from "@/src/shared/api/base";
+import { consumeOAuthState } from "@/src/shared/api/oauth-state";
+import { apiFetchAuth } from "@/src/shared/api/auth.client";
 
-export default function FacebookCallbackPage() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
+export default function FacebookCallbackClient() {
+  const params = useSearchParams();
   const { login } = useAuth();
-  const hasExchanged = useRef(false);
+  const exchangeStarted = useRef(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    const code = searchParams.get("code");
-    const state = searchParams.get("state");
-    
-    console.log("FACEBOOK CODE:", code);
-    
-    if (!code) {
-      router.replace(state || "/login");
+    if (exchangeStarted.current) return;
+    exchangeStarted.current = true;
+
+    const code = params.get("code");
+    const state = consumeOAuthState("facebook", params.get("state"));
+    if (!code || !state) {
+      setError("Sign-in could not be verified. Please start again.");
       return;
     }
 
-    if (hasExchanged.current) {
-      console.log("Already exchanged, skipping...");
-      return;
-    }
-
-    const exchange = async () => {
-      try {
-        // 1. Получаем токены от Facebook через бэкенд
-        const tokenRes = await fetch(`${API_URL}/api/auth/facebook/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code }),
-        });
-
-        const raw = await tokenRes.text();
-        
-        console.log("RAW FB RESPONSE:", raw);
-
-        let tokenData;
-        try {
-          tokenData = JSON.parse(raw);
-        } catch (e) {
-          console.error("NOT JSON RESPONSE:", raw);
-          router.replace(state || "/login");
-          return;
-        }
-
-        console.log("PARSED DATA:", tokenData);
-
-        if (!tokenRes.ok) {
-          console.error("FB BACKEND ERROR:", tokenData);
-          if (tokenData.stage === "need_email") {
-            const redirectPath = `/facebook-callback/complete-registration?facebook_id=${tokenData.facebook_id}&name=${encodeURIComponent(tokenData.name || '')}${state ? `&state=${encodeURIComponent(state)}` : ''}`;
-            router.replace(redirectPath);
-          } else {
-            router.replace(state || "/login");
-          }
-          return;
-        }
-        
-        console.log("FB LOGIN RESPONSE:", tokenData);
-        console.log("ACCESS TOKEN:", tokenData.access);
-
-        // 2. Проверяем, что получили access токен
-        if (!tokenData.access) {
-          throw new Error("No access token");
-        }
-
-        // 3. Получаем полные данные пользователя по аналогии с Google
-        const userRes = await fetch(`${API_URL}/api/users/me/`, {
-          headers: {
-            Authorization: `Bearer ${tokenData.access}`,
-          },
-        });
-
-        if (!userRes.ok) {
-          throw new Error("User fetch failed");
-        }
-
-        const userData = await userRes.json();
-        console.log("USER DATA:", userData);
-
-        // 4. Выполняем login с полученными данными
-        hasExchanged.current = true;
-        await login(tokenData.access, tokenData.refresh, userData);
-        
-        // 5. Полная перезагрузка страницы для правильной инициализации контекста
-        window.location.replace(state || "/listings");
-        
-      } catch (err) {
-        console.error(err);
-        router.replace(state || "/login");
-      }
+    type LoginResponse = {
+      access: string;
+      refresh: string;
+      user: Parameters<typeof login>[2];
     };
 
-    exchange();
-  }, [searchParams, router, login]);
+    async function exchange({ returnTo, linkAccount }: NonNullable<typeof state>) {
+      try {
+        const endpoint = "/api/auth/facebook/";
+        const options = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, link_account: linkAccount }),
+        };
+        let tokens: LoginResponse;
+        if (linkAccount) {
+          tokens = await apiFetchAuth<LoginResponse>(endpoint, options);
+        } else {
+          const response = await fetch(`${API_URL}${endpoint}`, options);
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.detail || "Facebook sign-in failed.");
+          tokens = data;
+        }
+
+        await login(tokens.access, tokens.refresh, tokens.user);
+        window.location.replace(returnTo);
+      } catch (error) {
+        setError(error instanceof Error ? error.message : "Sign-in failed. Please try again.");
+      }
+    }
+
+    void exchange(state);
+  }, [params, login]);
 
   return (
-    <div className="w-full h-screen flex items-center justify-center bg-black text-white">
-      Facebook authentication...
+    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-white text-black">
+      <p role="status">{error || "Signing in with Facebook..."}</p>
+      {error && <Link href="/login" className="underline">Back to sign in</Link>}
     </div>
   );
 }

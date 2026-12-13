@@ -3,7 +3,7 @@ import re
 import math
 from django.forms import ValidationError
 from django.shortcuts import render
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 
 from api.services.recommendations import AdvertisementRecommender
 from api.services.ad_moderation import AdModerationService
@@ -22,8 +22,10 @@ from rest_framework.views import APIView, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import generics
+from rest_framework import mixins
+from rest_framework.throttling import ScopedRateThrottle
+from secrets import randbelow
 from rest_framework.permissions import AllowAny
-from .serializers import RegisterSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.response import Response
 from django.db.models import Q
@@ -70,6 +72,8 @@ logger = logging.getLogger(__name__)
 
 @method_decorator(csrf_exempt, name="dispatch")
 class GoogleAuthView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -106,7 +110,9 @@ class GoogleAuthView(APIView):
             },
         ).json()
 
-        email = userinfo["email"]
+        email = userinfo.get("email")
+        if not email or userinfo.get("verified_email") is not True:
+            return Response({"detail": "A verified Google email is required."}, status=400)
         name = userinfo.get("name", "")
 
         user, created = User.objects.get_or_create(
@@ -116,6 +122,9 @@ class GoogleAuthView(APIView):
                 "first_name": name,
             },
         )
+
+        if not user.is_active:
+            return Response({"detail": "Account unavailable."}, status=403)
 
         UserProfile.objects.get_or_create(user=user)
 
@@ -150,235 +159,123 @@ from rest_framework_simplejwt.tokens import RefreshToken
 User = get_user_model()
 
 class FacebookAuthView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     permission_classes = [AllowAny]
-    
+    graph_version = "v25.0"
+
+    def get(self, request):
+        if not (settings.FACEBOOK_CLIENT_ID and settings.FACEBOOK_CLIENT_SECRET and settings.FACEBOOK_REDIRECT_URI):
+            return Response({"detail": "Facebook sign-in is unavailable."}, status=503)
+
+        return Response({
+            "client_id": settings.FACEBOOK_CLIENT_ID,
+            "redirect_uri": settings.FACEBOOK_REDIRECT_URI,
+            "version": self.graph_version,
+        })
+
     def post(self, request):
         code = request.data.get("code")
-        if not code:
-            return Response({
-                "stage": "input_validation",
-                "error": "No code provided"
-            }, status=400)
-        
-        # ======================
-        # 1. TOKEN EXCHANGE
-        # ======================
-        token_res = requests.get(
-            "https://graph.facebook.com/v19.0/oauth/access_token",
-            params={
-                "client_id": settings.FACEBOOK_CLIENT_ID,
-                "client_secret": settings.FACEBOOK_CLIENT_SECRET,
-                "redirect_uri": settings.FACEBOOK_REDIRECT_URI,
-                "code": code,
-            },
-        ).json()
-        
-        if "access_token" not in token_res:
-            return Response({
-                "stage": "token_exchange_failed",
-                "facebook_response": token_res,
-                "hint": token_res.get("error", {}),
-            }, status=400)
-        
-        access_token = token_res["access_token"]
-        
-        # ======================
-        # 2. USER INFO
-        # ======================
-        userinfo = requests.get(
-            "https://graph.facebook.com/me",
-            params={
-                "fields": "id,name,email",
-                "access_token": access_token,
-            },
-        ).json()
-        
-        if "error" in userinfo:
-            return Response({
-                "stage": "userinfo_failed",
-                "facebook_response": userinfo,
-            }, status=400)
-        
-        facebook_id = userinfo.get("id")
-        email = userinfo.get("email")
-        name = userinfo.get("name", "")
-        
-        if not facebook_id:
-            return Response({
-                "stage": "missing_facebook_id",
-                "facebook_response": userinfo,
-            }, status=400)
-        
-        # ======================
-        # 3. CHECK EXISTING FACEBOOK LINK FIRST
-        # ======================
-        # Проверяем, есть ли уже пользователь с таким facebook_id
-        existing_verification = UserVerification.objects.filter(facebook_id=facebook_id).first()
-        
-        if existing_verification:
-            # Пользователь уже привязал этот Facebook аккаунт
-            user = existing_verification.user
-            
-            # Обновляем токены
-            refresh = RefreshToken.for_user(user)
-            return Response({
-                "access": str(refresh.access_token),
-                "refresh": str(refresh),
-                "user": {
-                    "email": user.email,
-                    "name": user.first_name,
-                    "verification": {
-                        "facebook_verified": True,
-                    }
-                },
-            })
-        
-        # ======================
-        # 4. CHECK IF EMAIL EXISTS (FOR NEW LINK)
-        # ======================
-        # Если email не получен от Facebook, но у нас есть пользователь с таким email в БД?
-        # Нет, нужно запросить email у пользователя
-        if not email:
-            return Response({
-                "stage": "need_email",
-                "facebook_id": facebook_id,
-                "name": name,
-                "hint": "Please provide your email to complete registration"
-            }, status=400)
-        
-        # ======================
-        # 5. CHECK FOR CONFLICT (Facebook ID already linked to different email)
-        # ======================
-        existing = UserVerification.objects.filter(
-            facebook_id=facebook_id
-        ).exclude(
-            user__email=email
-        ).first()
-        
-        if existing:
-            return Response({
-                "stage": "account_link_conflict",
-                "detail": "Facebook already linked to another account"
-            }, status=400)
-        
-        # ======================
-        # 6. GET OR CREATE USER
-        # ======================
-        user, user_created = User.objects.get_or_create(
-            email=email,
-            defaults={
-                'username': email,
-                'first_name': name,
-            }
-        )
-        
-        # Update user name if needed
-        if not user_created and name and not user.first_name:
-            user.first_name = name
-            user.save(update_fields=['first_name'])
-        
-        # Get or create verification
+        if not isinstance(code, str) or not code.strip():
+            return Response({"detail": "Facebook authorization code is required."}, status=400)
+
+        link_account = request.data.get("link_account") is True
+        if link_account and not request.user.is_authenticated:
+            return Response({"detail": "Sign in to Zamda before connecting Facebook."}, status=401)
+
+        if not (settings.FACEBOOK_CLIENT_ID and settings.FACEBOOK_CLIENT_SECRET and settings.FACEBOOK_REDIRECT_URI):
+            return Response({"detail": "Facebook sign-in is unavailable."}, status=503)
+
+        graph = f"https://graph.facebook.com/{self.graph_version}"
         try:
-            verification = UserVerification.objects.get(user=user)
-        except UserVerification.DoesNotExist:
-            verification = UserVerification.objects.create(user=user)
-        
-        verification.facebook_verified = True
-        verification.facebook_id = facebook_id
-        verification.save()
-        
-        # ======================
-        # 7. JWT
-        # ======================
+            token_response = requests.get(
+                f"{graph}/oauth/access_token",
+                params={
+                    "client_id": settings.FACEBOOK_CLIENT_ID,
+                    "client_secret": settings.FACEBOOK_CLIENT_SECRET,
+                    "redirect_uri": settings.FACEBOOK_REDIRECT_URI,
+                    "code": code,
+                },
+                timeout=10,
+            )
+            access_token = token_response.json().get("access_token")
+            if not token_response.ok or not access_token:
+                logger.warning("Facebook token exchange rejected (HTTP %s)", token_response.status_code)
+                return Response({"detail": "Facebook did not authorize sign-in. Please try again."}, status=400)
+
+            profile_response = requests.get(
+                f"{graph}/me",
+                params={"fields": "id,first_name,last_name,email"},
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=10,
+            )
+            profile_response.raise_for_status()
+            profile = profile_response.json()
+        except (requests.RequestException, ValueError):
+            logger.warning("Facebook sign-in provider request failed")
+            return Response({"detail": "Facebook sign-in is temporarily unavailable."}, status=502)
+
+        facebook_id = profile.get("id")
+        email = (profile.get("email") or "").strip().casefold()
+        if not facebook_id or not email:
+            return Response(
+                {"detail": "Facebook did not share an email address. Grant email access or sign in by email."},
+                status=400,
+            )
+
+        try:
+            with transaction.atomic():
+                linked = UserVerification.objects.select_for_update().filter(facebook_id=facebook_id).first()
+                if linked:
+                    user = linked.user
+                    if not user.is_active or user.email.casefold() != email:
+                        return Response({"detail": "Facebook account could not be verified."}, status=403)
+                    if link_account and request.user.pk != user.pk:
+                        return Response({"detail": "Facebook is linked to another account."}, status=409)
+                else:
+                    if link_account:
+                        user = User.objects.select_for_update().get(pk=request.user.pk)
+                        if not user.is_active or user.email.casefold() != email:
+                            return Response({"detail": "Use a Facebook account with the same email as Zamda."}, status=403)
+                    else:
+                        if User.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists():
+                            return Response(
+                                {"detail": "Sign in to your existing Zamda account first, then connect Facebook from your profile."},
+                                status=409,
+                            )
+                        user = User.objects.create_user(
+                            username=email,
+                            email=email,
+                            first_name=(profile.get("first_name") or "")[:150],
+                            last_name=(profile.get("last_name") or "")[:150],
+                        )
+
+                    verification, _ = UserVerification.objects.select_for_update().get_or_create(user=user)
+                    if verification.facebook_id and verification.facebook_id != facebook_id:
+                        return Response({"detail": "This Zamda account already has a Facebook account linked."}, status=409)
+                    verification.facebook_id = facebook_id
+                    verification.facebook_verified = True
+                    verification.save(update_fields=["facebook_id", "facebook_verified"])
+        except IntegrityError:
+            return Response({"detail": "Account changed during sign-in. Please try again."}, status=409)
+
         refresh = RefreshToken.for_user(user)
         return Response({
             "access": str(refresh.access_token),
             "refresh": str(refresh),
-            "user": {
-                "email": user.email,
-                "name": user.first_name,
-                "verification": {
-                    "facebook_verified": verification.facebook_verified,
-                }
-            },
+            "user": FullUserSerializer(user, context={"request": request}).data,
         })
-    
+
+
 class FacebookCompleteRegistrationView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        facebook_id = request.data.get("facebook_id")
-        email = request.data.get("email")
-        name = request.data.get("name")
-
-        if not facebook_id:
-            return Response(
-                {"detail": "facebook_id required"},
-                status=400
-            )
-
-        if not email:
-            return Response(
-                {"detail": "email required"},
-                status=400
-            )
-
-        # Сначала проверяем, не привязан ли уже Facebook ID к какому-то пользователю
-        existing_verification = UserVerification.objects.filter(facebook_id=facebook_id).first()
-        
-        if existing_verification:
-            # Facebook уже привязан, просто возвращаем токены для этого пользователя
-            user = existing_verification.user
-            refresh = RefreshToken.for_user(user)
-            return Response({
-                "access": str(refresh.access_token),
-                "refresh": str(refresh),
-                "user": {
-                    "email": user.email,
-                    "name": user.first_name,
-                    "verification": {
-                        "facebook_verified": True,
-                    }
-                }
-            })
-        
-        # Проверяем, существует ли пользователь с таким email
-        user, user_created = User.objects.get_or_create(
-            email=email,
-            defaults={
-                'username': email,
-                'first_name': name or "",
-            }
+        return Response(
+            {"detail": "Sign in with Facebook using an account that shares its email, or register by email."},
+            status=403,
         )
-        
-        # Обновляем имя если нужно
-        if not user_created and name and not user.first_name:
-            user.first_name = name
-            user.save(update_fields=['first_name'])
-        
-        # Получаем или создаем верификацию
-        try:
-            verification = UserVerification.objects.get(user=user)
-        except UserVerification.DoesNotExist:
-            verification = UserVerification.objects.create(user=user)
-        
-        verification.facebook_verified = True
-        verification.facebook_id = facebook_id
-        verification.save()
-        
-        refresh = RefreshToken.for_user(user)
-        
-        return Response({
-            "access": str(refresh.access_token),
-            "refresh": str(refresh),
-            "user": {
-                "email": user.email,
-                "name": user.first_name,
-                "verification": {
-                    "facebook_verified": True,
-                }
-            }
-        })
+
 
 import re
 
@@ -414,6 +311,8 @@ def validate_and_format_phone(phone: str):
 
 
 class SendPhoneVerificationView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_send"
 
     def post(self, request):
         phone = request.data.get("phone")
@@ -488,6 +387,8 @@ class SendPhoneVerificationView(APIView):
         })
 
 class CheckPhoneVerificationView(APIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_check"
 
     def post(self, request):
         phone = request.data.get("phone")
@@ -566,13 +467,18 @@ from rest_framework.permissions import AllowAny
 class CategoryViewSet(viewsets.ModelViewSet):
     queryset = Category.objects.all().order_by('name')
     serializer_class = CategorySerializer
-    permission_classes = [AllowAny]
+    def get_permissions(self):
+        if self.request.method in ("GET", "HEAD", "OPTIONS"):
+            return [AllowAny()]
+        return [IsAdminUser()]
     lookup_field = "slug"
     lookup_value_regex = "[^/]+"
     
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 class CustomTokenObtainPairView(TokenObtainPairView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
     serializer_class = CustomTokenObtainPairSerializer
     
 import django_filters
@@ -587,7 +493,10 @@ class SubCategoryFilter(django_filters.FilterSet):
 class SubCategoryViewSet(viewsets.ModelViewSet):
     queryset = SubCategory.objects.select_related('category').all()
     serializer_class = SubCategorySerializer
-    permission_classes = [AllowAny]
+    def get_permissions(self):
+        if self.request.method in ("GET", "HEAD", "OPTIONS"):
+            return [AllowAny()]
+        return [IsAdminUser()]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = ['category']
     search_fields = ['name']
@@ -606,7 +515,10 @@ class SubCategoryViewSet(viewsets.ModelViewSet):
 class ExtraFieldDefinitionViewSet(viewsets.ModelViewSet):
     queryset = ExtraFieldDefinition.objects.select_related('subcategory').prefetch_related('options')
     serializer_class = ExtraFieldDefinitionSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    def get_permissions(self):
+        if self.request.method in ("GET", "HEAD", "OPTIONS"):
+            return [AllowAny()]
+        return [IsAdminUser()]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
     filterset_fields = {
         'subcategory__slug': ['exact'],
@@ -1310,25 +1222,14 @@ class AdvertisementViewSet(viewsets.ModelViewSet):
         return Response({"suggestions": suggestions, "categories": cats})
 
 
-class RegisterView(generics.CreateAPIView):
-    serializer_class = RegisterSerializer
+class RegisterView(APIView):
     permission_classes = [AllowAny]
 
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-
-        ref_code = request.data.get("ref") or request.query_params.get("ref")
-        if ref_code:
-            process_referral(request, user, ref_code=ref_code)
-
-        refresh = RefreshToken.for_user(user)
-        return Response({
-            "user": serializer.data,
-            "refresh": str(refresh),
-            "access": str(refresh.access_token),
-        })
+    def post(self, request):
+        return Response(
+            {"detail": "Use the email verification flow to create an account."},
+            status=403,
+        )
 
 
 class UserAdvertisementViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1419,6 +1320,7 @@ class CurrentUserView(APIView):
         return Response({"detail": "Profile updated successfully."}, status=status.HTTP_200_OK)
 
 class ChatViewSet(viewsets.ModelViewSet):
+    http_method_names = ['get', 'post', 'delete', 'head', 'options']
     queryset = Chat.objects.all() 
     serializer_class = ChatSerializer
     permission_classes = [IsAuthenticated]
@@ -1488,12 +1390,8 @@ class ChatViewSet(viewsets.ModelViewSet):
 
         reported_user = chat.buyer if chat.seller == request.user else chat.seller
 
-        print("RAW BODY:", request.body)
-        print("PARSED DATA:", request.data)
-
         serializer = ReportSerializer(data=request.data)
         if not serializer.is_valid():
-            print("SERIALIZER ERRORS:", serializer.errors)
             return Response(serializer.errors, status=400)
 
         serializer.save(
@@ -1540,6 +1438,9 @@ class NotificationViewSet(viewsets.ModelViewSet):  # <- ModelViewSet вмест�
             user=self.request.user,
             is_deleted=False
         ).order_by("-created_at")
+
+    def create(self, request, *args, **kwargs):
+        return Response(status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     def destroy(self, request, *args, **kwargs):
         state = self.get_object()
@@ -1611,6 +1512,7 @@ class PushSubscriptionView(APIView):
 
 
 class MessageViewSet(viewsets.ModelViewSet):
+    http_method_names = ['get', 'post', 'head', 'options']
     queryset = Message.objects.all()
     serializer_class = MessageSerializer
     permission_classes = [IsAuthenticated]
@@ -1620,7 +1522,10 @@ class MessageViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         chat_id = self.request.query_params.get('chat')
         if chat_id:
-            chat_id = int(chat_id)
+            try:
+                chat_id = int(chat_id)
+            except ValueError:
+                raise ValidationError({'chat': 'Enter a valid chat ID.'}) from None
             return Message.objects.filter(
                 Q(chat_id=chat_id) & (Q(chat__buyer=self.request.user) | Q(chat__seller=self.request.user))
             )
@@ -1636,18 +1541,7 @@ class MessageViewSet(viewsets.ModelViewSet):
         
         serializer.save(sender=self.request.user, chat=chat_obj)
         
-    def create(self, request, *args, **kwargs):
-        try:
-            response = super().create(request, *args, **kwargs)
-            return response
-        except ValidationError as e:
-            return Response({"detail": e.detail}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            print(f"Unexpected error: {e}")
-            return Response({"detail": "Internal server error"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-class ReviewReplyViewSet(viewsets.ModelViewSet):
+class ReviewReplyViewSet(viewsets.GenericViewSet, mixins.CreateModelMixin):
 
     queryset = ReviewReply.objects.all()
     serializer_class = ReviewReplySerializer
@@ -1663,7 +1557,7 @@ class ReviewReplyViewSet(viewsets.ModelViewSet):
 
         serializer.save(author=user)
 
-class ReviewReportViewSet(viewsets.ModelViewSet):
+class ReviewReportViewSet(viewsets.GenericViewSet, mixins.CreateModelMixin):
     queryset = ReviewReport.objects.all()
     serializer_class = ReviewReportSerializer
     permission_classes = [IsAuthenticated]
@@ -1679,6 +1573,16 @@ class ReviewViewSet(viewsets.ModelViewSet):
     serializer_class = ReviewSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
     parser_classes = [MultiPartParser, FormParser]
+
+    def perform_update(self, serializer):
+        if serializer.instance.author_id != self.request.user.id:
+            raise PermissionDenied("Only the author can edit this review.")
+        serializer.save(profile=serializer.instance.profile)
+
+    def perform_destroy(self, instance):
+        if instance.author_id != self.request.user.id:
+            raise PermissionDenied("Only the author can delete this review.")
+        instance.delete()
 
     def perform_create(self, serializer):
         review = serializer.save(author=self.request.user)
@@ -1708,7 +1612,6 @@ class UserProfileViewSet(viewsets.ReadOnlyModelViewSet):
             status=status.HTTP_405_METHOD_NOT_ALLOWED
         )
     
-import random
 from django.core.mail import send_mail
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -1734,6 +1637,8 @@ from utils.email import send_email
 
 
 class RegisterRequestView(generics.GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_send"
     serializer_class = RegisterRequestSerializer
     permission_classes = [AllowAny]
 
@@ -1745,7 +1650,7 @@ class RegisterRequestView(generics.GenericAPIView):
             serializer.is_valid(raise_exception=True)
 
             data = serializer.validated_data
-            code = str(random.randint(100000, 999999))
+            code = str(100000 + randbelow(900000))
 
             logger.error("Generated code %s for %s", code, data["email"])
 
@@ -1845,6 +1750,8 @@ class SendNewsletterToSelectedView(generics.GenericAPIView):
         return Response(send_newsletter_to_users(users, subject, content))
             
 class VerifyCodeView(generics.GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_check"
     serializer_class = VerifyCodeSerializer
     permission_classes = [AllowAny]
 
@@ -1909,6 +1816,8 @@ class VerifyCodeView(generics.GenericAPIView):
 
 
 class PasswordResetRequestView(generics.GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_send"
     serializer_class = PasswordResetRequestSerializer
     permission_classes = [AllowAny]
 
@@ -1923,7 +1832,7 @@ class PasswordResetRequestView(generics.GenericAPIView):
         except User.DoesNotExist:
             return Response({"detail": "User not found"}, status=400)
 
-        code = str(random.randint(100000, 999999))
+        code = str(100000 + randbelow(900000))
 
         PasswordResetCode.objects.update_or_create(
             email=email,
@@ -1948,6 +1857,8 @@ class PasswordResetRequestView(generics.GenericAPIView):
         return Response({"detail": "Reset code sent"}, status=200)
 
 class PasswordResetConfirmView(generics.GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_check"
     serializer_class = PasswordResetConfirmSerializer
     permission_classes = [AllowAny]
 
@@ -2092,6 +2003,8 @@ def get_client_ip(request):
 
 
 class EmailChangeRequestView(generics.GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_send"
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -2131,6 +2044,8 @@ class EmailChangeRequestView(generics.GenericAPIView):
         return Response({"detail": "Code sent to new email"}, status=200)
     
 class EmailChangeVerifyView(generics.GenericAPIView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "verification_check"
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
